@@ -25899,7 +25899,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FadeScreen
   fadeImage: {fileID: 1455683964}
-  fadeOutTime: 0.15
   holdTime: 1.5
   fadeInTime: 1
   repositionOffsetZ: 30
@@ -40383,10 +40382,10 @@ MonoBehaviour:
   hazardVehiclePrefab: {fileID: 6813502767736374627, guid: 74e3f510830294a8595fad73465c0a72, type: 3}
   occludingTruckPrefab: {fileID: 6636234624880478060, guid: 003164a0d9eab4063aec103dc451af76, type: 3}
   dataLogger: {fileID: 1788008495}
-  roiMarkerPrefab: {fileID: 0}
+  roiMarkerPrefab: {fileID: 4824895844543655867, guid: b4d623db9aac5479fbb23fe38df01d5a, type: 3}
   warningMode: 2
-  warningLeftClip: {fileID: 0}
-  warningRightClip: {fileID: 0}
+  warningLeftClip: {fileID: 8300000, guid: d9ee38e580f0a44e28525057da6fc405, type: 3}
+  warningRightClip: {fileID: 8300000, guid: 3bb10cacdf6c64df29b16763d8ebcfb6, type: 3}
   npcSpawnDistance: 30
   npcMinSpeed: 4
   npcMaxSpeed: 10
@@ -50333,6 +50332,7 @@ MonoBehaviour:
   participantID: 1
   blockNumber: 1
   warningMode: 0
+  customOutputPath: /Users/giraffe_reddy/ucl/Dissertation/Project/Data
   sampleInterval: 0.1
 --- !u!4 &1788008496
 Transform:

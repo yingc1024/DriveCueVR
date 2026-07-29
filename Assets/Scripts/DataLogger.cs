@@ -26,6 +26,9 @@ public class DataLogger : MonoBehaviour
     public int blockNumber = 1;                // current block (1, 2, or 3)
     public int warningMode = 0;                // 0=none, 1=voice, 2=voice+ROI
 
+    [Header("Output")]
+    public string customOutputPath = "";       // leave empty = Application.persistentDataPath
+
     [Header("Sampling")]
     public float sampleInterval = 0.1f;        // continuous sampling every 100ms
 
@@ -192,7 +195,12 @@ public class DataLogger : MonoBehaviour
     public void SaveAllData()
     {
         string timestamp = System.DateTime.Now.ToString("yyyyMMdd_HHmmss");
-        string folder = Application.persistentDataPath;
+        string folder = !string.IsNullOrEmpty(customOutputPath) ? customOutputPath : Application.persistentDataPath;
+
+        // Ensure the folder exists
+        if (!Directory.Exists(folder))
+            Directory.CreateDirectory(folder);
+
         string prefix = "P" + participantID + "_B" + blockNumber + "_W" + warningMode;
 
         // 1. Trial events CSV
