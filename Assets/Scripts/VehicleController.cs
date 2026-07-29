@@ -11,7 +11,7 @@ public class VehicleController : MonoBehaviour
 
     [Header("Steering Settings")]
     public float maxSteerAngle = 30f;        // degrees
-    public float steerSpeed = 60f;           // degrees per second
+    public float steerSpeed = 60f;           // degrees per second (keyboard/button)
     public float steerReturnSpeed = 90f;     // auto-center speed when no input
 
     [Header("Lateral Movement")]
@@ -28,30 +28,82 @@ public class VehicleController : MonoBehaviour
 
     private bool isBraking;
 
+    // ─── Input Actions ───
+    private InputAction throttleAction;
+    private InputAction brakeAction;
+    private InputAction steerAction;
+
+    void OnEnable()
+    {
+        // ── Throttle: value 0-1 ──
+        throttleAction = new InputAction("Throttle", InputActionType.Value);
+        // Keyboard
+        throttleAction.AddBinding("<Keyboard>/w");
+        throttleAction.AddBinding("<Keyboard>/upArrow");
+        // Quest 3 / Gamepad: right trigger
+        throttleAction.AddBinding("<Gamepad>/rightTrigger");
+        throttleAction.AddBinding("<XRController>{RightHand}/trigger");
+        // Steering wheel pedals (HID joystick — gas pedal typically on Y+ or rZ axis)
+        throttleAction.AddBinding("<Joystick>/stick/y");
+
+        // ── Brake: value 0-1 ──
+        brakeAction = new InputAction("Brake", InputActionType.Value);
+        // Keyboard
+        brakeAction.AddBinding("<Keyboard>/space");
+        brakeAction.AddBinding("<Keyboard>/s");
+        brakeAction.AddBinding("<Keyboard>/downArrow");
+        // Quest 3 / Gamepad: left trigger
+        brakeAction.AddBinding("<Gamepad>/leftTrigger");
+        brakeAction.AddBinding("<XRController>{LeftHand}/trigger");
+        // Steering wheel pedals (brake pedal)
+        brakeAction.AddBinding("<Joystick>/stick/rz");
+
+        // ── Steer: value -1 to +1 ──
+        steerAction = new InputAction("Steer", InputActionType.Value);
+        // Keyboard: composite 1D axis
+        steerAction.AddCompositeBinding("1DAxis")
+            .With("Negative", "<Keyboard>/a")
+            .With("Positive", "<Keyboard>/d");
+        steerAction.AddCompositeBinding("1DAxis")
+            .With("Negative", "<Keyboard>/leftArrow")
+            .With("Positive", "<Keyboard>/rightArrow");
+        // Quest 3 / Gamepad: left thumbstick X
+        steerAction.AddBinding("<Gamepad>/leftStick/x");
+        steerAction.AddBinding("<XRController>{LeftHand}/thumbstick/x");
+        // Steering wheel rotation (HID joystick X axis)
+        steerAction.AddBinding("<Joystick>/stick/x");
+
+        throttleAction.Enable();
+        brakeAction.Enable();
+        steerAction.Enable();
+    }
+
+    void OnDisable()
+    {
+        throttleAction?.Disable();
+        brakeAction?.Disable();
+        steerAction?.Disable();
+
+        throttleAction?.Dispose();
+        brakeAction?.Dispose();
+        steerAction?.Dispose();
+    }
+
     void Update()
     {
-        Keyboard kb = Keyboard.current;
-        if (kb == null) return;
-
         float dt = Time.deltaTime;
 
-        // ── Read input ──
-        float throttleInput = 0f;
-        if (kb.wKey.isPressed || kb.upArrowKey.isPressed)
-            throttleInput = 1f;
+        // ── Read input from whichever device is active ──
+        float throttleInput = throttleAction.ReadValue<float>();
+        float brakeInput = brakeAction.ReadValue<float>();
+        float steerInput = steerAction.ReadValue<float>();
 
-        isBraking = kb.spaceKey.isPressed || kb.sKey.isPressed || kb.downArrowKey.isPressed;
-
-        float steerInput = 0f;
-        if (kb.dKey.isPressed || kb.rightArrowKey.isPressed)
-            steerInput = 1f;
-        else if (kb.aKey.isPressed || kb.leftArrowKey.isPressed)
-            steerInput = -1f;
+        isBraking = brakeInput > 0.1f;
 
         // ── Throttle / Brake ──
         if (isBraking)
         {
-            currentSpeed -= brakeForce * dt;
+            currentSpeed -= brakeForce * brakeInput * dt;
         }
         else if (throttleInput > 0.01f)
         {
@@ -65,13 +117,24 @@ public class VehicleController : MonoBehaviour
         currentSpeed = Mathf.Clamp(currentSpeed, 0f, maxSpeed);
 
         // ── Steering ──
-        if (Mathf.Abs(steerInput) > 0.01f)
+        // For analog input (thumbstick, wheel): directly set angle proportionally
+        // For digital input (keyboard): ramp angle over time
+        bool isAnalogSteer = Mathf.Abs(steerInput) > 0.01f && Mathf.Abs(steerInput) < 0.99f;
+
+        if (isAnalogSteer)
         {
-            currentSteerAngle += steerInput * steerSpeed * dt;
+            // Analog: direct proportional mapping
+            currentSteerAngle = steerInput * maxSteerAngle;
+        }
+        else if (Mathf.Abs(steerInput) > 0.01f)
+        {
+            // Digital (keyboard): ramp over time
+            currentSteerAngle += Mathf.Sign(steerInput) * steerSpeed * dt;
             currentSteerAngle = Mathf.Clamp(currentSteerAngle, -maxSteerAngle, maxSteerAngle);
         }
         else
         {
+            // No input: auto-center
             currentSteerAngle = Mathf.MoveTowards(currentSteerAngle, 0f, steerReturnSpeed * dt);
         }
 
@@ -86,7 +149,7 @@ public class VehicleController : MonoBehaviour
         if (steeringWheelModel != null)
         {
             float visualAngle = (currentSteerAngle / maxSteerAngle) * wheelModelMaxAngle;
-            steeringWheelModel.localRotation = Quaternion.Euler(0, 0, visualAngle);
+            steeringWheelModel.localRotation = Quaternion.Euler(0, 0, -visualAngle);
         }
     }
 
