@@ -1,32 +1,33 @@
 using UnityEngine;
 using System.Collections.Generic;
 
-public class Manager : MonoBehaviour
+public class ExperimentManager_Vehicle : MonoBehaviour
 {
     [Header("References")]
     public Transform vehicle;
-    public GameObject hazardVehiclePrefab;      // NPC car/van prefab
-    public GameObject occludingTruckPrefab;      // large truck for high-risk occlusion
+    public GameObject hazardVehiclePrefab;
+    public GameObject occludingTruckPrefab;
     public DataLogger dataLogger;
-    public GameObject roiMarkerPrefab;           // ROI tracking marker prefab
+    public GameObject roiMarkerPrefab;
 
     [Header("Warning")]
-    public int warningMode = 0;                  // 0=none, 1=voice, 2=voice+ROI
-    public AudioClip warningLeftClip;            // "Attention left"
-    public AudioClip warningRightClip;           // "Attention right"
+    public int warningMode = 0;                  // 0=none, 1=beep, 2=beep+ROI
+    [Tooltip("Non-directional warning beep (mono). If empty, a 1000Hz tone is generated at runtime.")]
+    public AudioClip beepClip;
 
     [Header("NPC Vehicle Settings")]
-    public float npcSpawnDistance = 40f;          // how far down the side road NPC starts
-    public float npcMinSpeed = 4f;               // m/s, clamp lower bound
-    public float npcMaxSpeed = 10f;              // m/s, clamp upper bound
-    public float destroyDistance = 50f;           // NPC target: pass through to other side
+    public float npcSpawnDistance = 40f;
+    public float npcMinSpeed = 4f;
+    public float npcMaxSpeed = 10f;
+    public float destroyDistance = 50f;
 
     [Header("Timing")]
-    public float triggerDistance = 55f;           // spawn NPC when player is this far from junction
+    public float warningTriggerDistance = 45f;    // beep + ROI fire here (~5s at 32km/h)
+    public float triggerDistance = 40f;           // NPC spawns here (~4.5s at 32km/h)
 
     [Header("Occluding Truck Placement")]
-    public float truckOffsetX = 5f;              // lateral distance from road center
-    public float truckOffsetZ = 8f;              // longitudinal offset from junction center
+    public float truckOffsetX = 5f;
+    public float truckOffsetZ = 8f;
 
     [Header("Trial Distribution (per block)")]
     public int lowRiskCount = 4;
@@ -39,7 +40,9 @@ public class Manager : MonoBehaviour
     // ─── Runtime ───
     private List<TrialData> trials = new List<TrialData>();
     private bool initialized = false;
+    private bool blockComplete = false;
     private VehicleController vehicleController;
+    private AudioSource beepAudioSource;
 
     public enum TrialType
     {
@@ -54,17 +57,38 @@ public class Manager : MonoBehaviour
         public float junctionZ;
         public TrialType type;
         public int spawnSide;           // -1 = left, 1 = right
-        public bool triggered;
+        public bool warningFired;       // has warning (beep/ROI) been triggered
+        public bool npcSpawned;         // has NPC vehicle been spawned
+        public bool triggered;          // fully done (passed junction)
         public GameObject hazardVehicle;
+        public GameObject roiMarker;    // reference for linking ROI to NPC later
         public List<GameObject> occludingTrucks = new List<GameObject>();
     }
 
     void Start()
     {
+        // ── Auto-read from SessionManager if available ──
+        if (SessionManager.Instance != null)
+        {
+            warningMode = SessionManager.Instance.GetWarningMode();
+            if (dataLogger != null)
+            {
+                dataLogger.participantID = SessionManager.Instance.GetParticipantID();
+                dataLogger.blockNumber = SessionManager.Instance.GetBlockNumber();
+                dataLogger.warningMode = warningMode;
+            }
+            Debug.Log("ExperimentManager: auto-configured from SessionManager" +
+                " | P" + SessionManager.Instance.GetParticipantID() +
+                " | Block " + SessionManager.Instance.GetBlockNumber() +
+                " | warningMode=" + warningMode);
+        }
+
+        // ── Set up beep audio ──
+        SetupBeepAudio();
+
         Random.InitState(seed);
         vehicleController = vehicle != null ? vehicle.GetComponent<VehicleController>() : null;
 
-        // Find all junctions in the scene
         List<GameObject> junctions = new List<GameObject>();
         GameObject[] allObjects = GameObject.FindObjectsByType<GameObject>(FindObjectsSortMode.None);
         foreach (var obj in allObjects)
@@ -81,19 +105,17 @@ public class Manager : MonoBehaviour
         }
 
         Debug.Log("ExperimentManager_Vehicle: found " + junctions.Count + " junctions." +
-                  " | warningMode=" + warningMode);
+                  " | warningMode=" + warningMode +
+                  " | warningDist=" + warningTriggerDistance + " | npcDist=" + triggerDistance);
 
-        // Build condition pool: 4 Low + 4 High + 4 Filler = 12
+        // Build condition pool
         List<TrialType> conditions = new List<TrialType>();
         for (int i = 0; i < lowRiskCount; i++) conditions.Add(TrialType.LowRisk);
         for (int i = 0; i < highRiskCount; i++) conditions.Add(TrialType.HighRisk);
         for (int i = 0; i < fillerCount; i++) conditions.Add(TrialType.Filler);
 
-        // If more junctions than conditions, pad with fillers
         while (conditions.Count < junctions.Count)
             conditions.Add(TrialType.Filler);
-
-        // If fewer junctions than conditions, trim (shouldn't happen with 12+12)
         while (conditions.Count > junctions.Count)
             conditions.RemoveAt(conditions.Count - 1);
 
@@ -106,7 +128,7 @@ public class Manager : MonoBehaviour
             conditions[j] = temp;
         }
 
-        // Assign to junctions, counterbalance hazard direction (alternate L/R)
+        // Assign to junctions
         int lastSide = Random.value > 0.5f ? 1 : -1;
 
         for (int i = 0; i < junctions.Count; i++)
@@ -118,14 +140,16 @@ public class Manager : MonoBehaviour
 
             if (trial.type == TrialType.LowRisk || trial.type == TrialType.HighRisk)
             {
-                trial.spawnSide = -lastSide;   // alternate
+                trial.spawnSide = -lastSide;
                 lastSide = trial.spawnSide;
             }
             else
             {
-                trial.spawnSide = 0;            // filler, no vehicle
+                trial.spawnSide = 0;
             }
 
+            trial.warningFired = false;
+            trial.npcSpawned = false;
             trial.triggered = false;
             trials.Add(trial);
 
@@ -145,30 +169,101 @@ public class Manager : MonoBehaviour
 
     void Update()
     {
-        if (!initialized || vehicle == null) return;
+        if (!initialized || vehicle == null || blockComplete) return;
 
         float vehicleZ = vehicle.position.z;
         float vehicleSpeed = vehicleController != null ? vehicleController.currentSpeed : 8.9f;
 
+        bool anyRemaining = false;
+
         for (int i = 0; i < trials.Count; i++)
         {
-            if (trials[i].triggered) continue;
-            if (trials[i].type == TrialType.Filler)
+            var trial = trials[i];
+            if (trial.triggered) continue;
+
+            anyRemaining = true;
+
+            if (trial.type == TrialType.Filler)
             {
-                // Mark filler as triggered when passed
-                if (trials[i].junctionZ - vehicleZ < 0)
-                    trials[i].triggered = true;
+                if (trial.junctionZ - vehicleZ < 0)
+                    trial.triggered = true;
                 continue;
             }
 
-            float distToJunction = trials[i].junctionZ - vehicleZ;
-            if (distToJunction <= 0) continue;
-
-            if (distToJunction <= triggerDistance)
+            float distToJunction = trial.junctionZ - vehicleZ;
+            if (distToJunction <= 0)
             {
-                trials[i].triggered = true;
+                trial.triggered = true;
+                continue;
+            }
+
+            // Phase 1: Fire warning (beep + ROI) at warningTriggerDistance
+            if (!trial.warningFired && distToJunction <= warningTriggerDistance)
+            {
+                trial.warningFired = true;
+                FireWarning(i);
+            }
+
+            // Phase 2: Spawn NPC vehicle at triggerDistance (later)
+            if (!trial.npcSpawned && distToJunction <= triggerDistance)
+            {
+                trial.npcSpawned = true;
                 SpawnHazardVehicle(i, vehicleSpeed);
             }
+        }
+
+        // ── All trials done → block complete ──
+        if (!anyRemaining && !blockComplete)
+        {
+            blockComplete = true;
+
+            // Save data for this block
+            if (dataLogger != null)
+                dataLogger.SaveAllData();
+
+            // Notify SessionManager to handle block transition
+            if (SessionManager.Instance != null)
+                SessionManager.Instance.OnBlockComplete();
+
+            Debug.Log("ExperimentManager: Block complete.");
+        }
+    }
+
+    void FireWarning(int index)
+    {
+        var trial = trials[index];
+        int side = trial.spawnSide;
+
+        // ── Non-directional beep (warningMode 1 or 2) ──
+        if (warningMode >= 1)
+        {
+            if (beepAudioSource != null && beepClip != null)
+            {
+                beepAudioSource.PlayOneShot(beepClip);
+            }
+            Debug.Log("Warning fired: " + trial.name + " | beep (non-directional)");
+        }
+
+        // ── Visual ROI marker (Phase 1: fixed position indicating direction) ──
+        if (warningMode >= 2 && roiMarkerPrefab != null)
+        {
+            // Place ROI at junction edge on the hazard side,
+            // indicating where the vehicle will come from.
+            float indicatorX = side * (truckOffsetX + 5f);
+            Vector3 indicatorPos = new Vector3(indicatorX, 3f, trial.junctionZ);
+
+            GameObject marker = Instantiate(roiMarkerPrefab, indicatorPos, Quaternion.identity);
+            ROIMarker roi = marker.GetComponent<ROIMarker>();
+            if (roi == null) roi = marker.AddComponent<ROIMarker>();
+
+            // Phase 1: no target yet, ROI stays at fixed position facing driver
+            roi.target = null;
+            roi.driver = vehicle;
+            roi.fixedPosition = indicatorPos;
+
+            trial.roiMarker = marker;
+
+            Debug.Log("ROI placed (fixed): " + trial.name + " at X=" + indicatorX.ToString("F0"));
         }
     }
 
@@ -177,7 +272,6 @@ public class Manager : MonoBehaviour
         var trial = trials[index];
         int side = trial.spawnSide;
 
-        // NPC starts on the side road, drives across the junction
         float startX = side * npcSpawnDistance;
         float endX = -side * destroyDistance;
         float z = trial.junctionZ;
@@ -185,8 +279,6 @@ public class Manager : MonoBehaviour
         Vector3 spawnPos = new Vector3(startX, 0, z);
         Vector3 targetPos = new Vector3(endX, 0, z);
 
-        // Calculate NPC speed: arrive at junction center (x=0)
-        // at the same time as the player (without braking)
         float playerArrivalTime = (trial.junctionZ - vehicle.position.z) / Mathf.Max(playerSpeed, 1f);
         float calculatedSpeed = npcSpawnDistance / Mathf.Max(playerArrivalTime, 0.5f);
         float npcSpeed = Mathf.Clamp(calculatedSpeed, npcMinSpeed, npcMaxSpeed);
@@ -201,7 +293,6 @@ public class Manager : MonoBehaviour
         mover.targetPosition = targetPos;
         mover.speed = npcSpeed;
 
-        // Ensure collider for collision detection
         if (npc.GetComponent<Collider>() == null)
         {
             BoxCollider col = npc.AddComponent<BoxCollider>();
@@ -216,22 +307,15 @@ public class Manager : MonoBehaviour
 
         trial.hazardVehicle = npc;
 
-        // ── Voice warning ──
-        if (warningMode >= 1)
+        // ── Phase 2: Switch ROI from fixed position to dynamic tracking ──
+        if (trial.roiMarker != null)
         {
-            AudioClip clip = (side == -1) ? warningLeftClip : warningRightClip;
-            if (clip != null)
-                AudioSource.PlayClipAtPoint(clip, vehicle.position);
-        }
-
-        // ── Visual ROI marker ──
-        if (warningMode >= 2 && roiMarkerPrefab != null)
-        {
-            GameObject marker = Instantiate(roiMarkerPrefab);
-            ROIMarker roi = marker.GetComponent<ROIMarker>();
-            if (roi == null) roi = marker.AddComponent<ROIMarker>();
-            roi.target = npc.transform;
-            roi.driver = vehicle;
+            ROIMarker roi = trial.roiMarker.GetComponent<ROIMarker>();
+            if (roi != null)
+            {
+                roi.target = npc.transform;   // now tracks the actual vehicle
+                Debug.Log("ROI switched to tracking: " + trial.name);
+            }
         }
 
         // ── Notify DataLogger ──
@@ -241,7 +325,7 @@ public class Manager : MonoBehaviour
             dataLogger.OnHazardSpawn(trial.name, riskLevel, warningMode, side, npc.transform);
         }
 
-        Debug.Log("Trial triggered: " + trial.name + " [" + trial.type +
+        Debug.Log("NPC spawned: " + trial.name + " [" + trial.type +
                  "] | warning=" + warningMode +
                  " | speed: " + (playerSpeed * 3.6f).ToString("F1") + " km/h" +
                  " | side: " + (side > 0 ? "R" : "L") +
@@ -254,9 +338,6 @@ public class Manager : MonoBehaviour
         if (occludingTruckPrefab == null) return;
 
         float jZ = trial.junctionZ;
-
-        // Trucks parked laterally (横向) on both sides of junction,
-        // rotated 90° so the long body blocks line of sight into side roads.
 
         GameObject truckL = Instantiate(occludingTruckPrefab,
             new Vector3(-truckOffsetX, 0, jZ - truckOffsetZ),
@@ -271,5 +352,79 @@ public class Manager : MonoBehaviour
         trial.occludingTrucks.Add(truckR);
 
         Debug.Log("Placed occluding trucks at Junction Z=" + jZ.ToString("F0"));
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  Beep audio setup
+    // ═══════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// Creates a non-spatialized AudioSource on the vehicle for playing beeps.
+    /// If no beepClip is assigned in Inspector, generates a 1000Hz tone at runtime.
+    /// </summary>
+    void SetupBeepAudio()
+    {
+        if (vehicle == null) return;
+
+        // Create AudioSource on the vehicle — NOT spatialized (non-directional)
+        beepAudioSource = vehicle.gameObject.AddComponent<AudioSource>();
+        beepAudioSource.spatialBlend = 0f;   // 0 = fully 2D (non-directional)
+        beepAudioSource.playOnAwake = false;
+        beepAudioSource.volume = 0.8f;
+
+        // If no clip assigned, generate one procedurally
+        if (beepClip == null)
+        {
+            beepClip = GenerateBeepClip();
+            Debug.Log("ExperimentManager: generated 1000Hz beep clip at runtime");
+        }
+    }
+
+    /// <summary>
+    /// Generates a 1000Hz beep pattern: 3 beeps × 150ms with 100ms gaps.
+    /// Matches standard ADAS warning tone characteristics.
+    /// </summary>
+    AudioClip GenerateBeepClip()
+    {
+        int sampleRate = 44100;
+        float freq = 1000f;              // Hz
+        float beepDuration = 0.15f;      // seconds per beep
+        float gapDuration = 0.10f;       // seconds between beeps
+        int numBeeps = 3;
+        float amplitude = 0.7f;
+        int fadeSamples = (int)(sampleRate * 0.005f);  // 5ms fade to prevent clicks
+
+        int beepSamples = (int)(sampleRate * beepDuration);
+        int gapSamples = (int)(sampleRate * gapDuration);
+        int totalSamples = numBeeps * beepSamples + (numBeeps - 1) * gapSamples;
+
+        float[] data = new float[totalSamples];
+        int offset = 0;
+
+        for (int b = 0; b < numBeeps; b++)
+        {
+            for (int i = 0; i < beepSamples; i++)
+            {
+                float t = (float)i / sampleRate;
+                float val = amplitude * Mathf.Sin(2f * Mathf.PI * freq * t);
+
+                // Fade in/out to prevent clicks
+                if (i < fadeSamples)
+                    val *= (float)i / fadeSamples;
+                else if (i > beepSamples - fadeSamples)
+                    val *= (float)(beepSamples - i) / fadeSamples;
+
+                data[offset + i] = val;
+            }
+            offset += beepSamples;
+
+            // Gap (silence) — already 0 by default
+            if (b < numBeeps - 1)
+                offset += gapSamples;
+        }
+
+        AudioClip clip = AudioClip.Create("WarningBeep", totalSamples, 1, sampleRate, false);
+        clip.SetData(data, 0);
+        return clip;
     }
 }

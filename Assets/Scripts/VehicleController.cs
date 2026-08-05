@@ -21,10 +21,18 @@ public class VehicleController : MonoBehaviour
     public Transform steeringWheelModel;
     public float wheelModelMaxAngle = 450f;
 
+    [Header("Motion Sickness Reduction")]
+    [Tooltip("Darken peripheral vision during braking to reduce vestibular-visual conflict")]
+    public bool enableBrakeVignette = true;
+    [Tooltip("How much to restrict FOV during max braking (0=none, 1=full tunnel)")]
+    [Range(0f, 0.6f)]
+    public float maxVignetteIntensity = 0.4f;
+
     // ─── Runtime state ───
     [HideInInspector] public float currentSpeed;
     [HideInInspector] public float currentSteerAngle;
     [HideInInspector] public float lateralPosition;
+    [HideInInspector] public float currentVignetteIntensity;
 
     private bool isBraking;
 
@@ -115,6 +123,14 @@ public class VehicleController : MonoBehaviour
         }
 
         currentSpeed = Mathf.Clamp(currentSpeed, 0f, maxSpeed);
+
+        // ── Brake vignette (motion sickness reduction) ──
+        if (enableBrakeVignette)
+        {
+            float targetVignette = isBraking ? brakeInput * maxVignetteIntensity : 0f;
+            currentVignetteIntensity = Mathf.MoveTowards(
+                currentVignetteIntensity, targetVignette, dt * 3f);
+        }
 
         // ── Steering ──
         // For analog input (thumbstick, wheel): directly set angle proportionally
