@@ -7562,7 +7562,7 @@ MonoBehaviour:
   medOffClip: {fileID: 8300000, guid: aab9893499f2db14d982ea3c214622ec, type: 3}
   idleMaxSpeed: 1
   lowMaxSpeed: 4.5
-  masterVolume: 0.01
+  masterVolume: 0.1
 --- !u!114 &579887603
 MonoBehaviour:
   m_ObjectHideFlags: 0

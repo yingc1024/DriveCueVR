@@ -52,7 +52,8 @@ public class VehicleController : MonoBehaviour
         throttleAction.AddBinding("<Gamepad>/rightTrigger");
         throttleAction.AddBinding("<XRController>{RightHand}/trigger");
         // Steering wheel pedals (HID joystick — gas pedal typically on Y+ or rZ axis)
-        throttleAction.AddBinding("<Joystick>/stick/y");
+        // throttleAction.AddBinding("<Joystick>/stick/y");
+        throttleAction.AddBinding("<Joystick>/rz").WithProcessor("scale(factor=-1),normalize(min=-1,max=1,zero=-1)");
 
         // ── Brake: value 0-1 ──
         brakeAction = new InputAction("Brake", InputActionType.Value);
@@ -64,7 +65,7 @@ public class VehicleController : MonoBehaviour
         brakeAction.AddBinding("<Gamepad>/leftTrigger");
         brakeAction.AddBinding("<XRController>{LeftHand}/trigger");
         // Steering wheel pedals (brake pedal)
-        brakeAction.AddBinding("<Joystick>/stick/rz");
+        brakeAction.AddBinding("<Joystick>/stick/y").WithProcessor("normalize(min=-1,max=1,zero=-1)");
 
         // ── Steer: value -1 to +1 ──
         steerAction = new InputAction("Steer", InputActionType.Value);
@@ -79,7 +80,7 @@ public class VehicleController : MonoBehaviour
         steerAction.AddBinding("<Gamepad>/leftStick/x");
         steerAction.AddBinding("<XRController>{LeftHand}/thumbstick/x");
         // Steering wheel rotation (HID joystick X axis)
-        steerAction.AddBinding("<Joystick>/stick/x");
+        steerAction.AddBinding("<Joystick>/stick/x").WithProcessor("scale(factor=4)");
 
         throttleAction.Enable();
         brakeAction.Enable();
@@ -99,6 +100,15 @@ public class VehicleController : MonoBehaviour
 
     void Update()
     {
+
+        if (Time.frameCount % 30 == 0)
+        {
+            float t = throttleAction.ReadValue<float>();
+            float b = brakeAction.ReadValue<float>();
+            float s = steerAction.ReadValue<float>();
+            Debug.Log($"T={t:F3}, B={b:F3}, S={s:F3}");
+        }
+
         float dt = Time.deltaTime;
 
         // ── Read input from whichever device is active ──
