@@ -14,6 +14,10 @@ public class GuidanceManager : MonoBehaviour
     public string experimentSceneName = "ExperimentScene";
     public float transitionDelay = 3f;         // seconds after last event before transitioning
 
+    [Header("Completion")]
+    [Tooltip("How far past a junction the vehicle must travel before it counts as cleared.")]
+    public float junctionClearance = 15f;
+
     [Header("NPC Settings")]
     public float npcSpawnDistance = 40f;
     public float npcMinSpeed = 4f;
@@ -137,13 +141,13 @@ public class GuidanceManager : MonoBehaviour
             anyRemaining = true;
 
             float dist = pj.junctionZ - vehicleZ;
-            if (dist <= 0)
+            if (dist < -junctionClearance)
             {
                 pj.triggered = true;
                 continue;
             }
 
-            if (dist <= triggerDistance)
+            if (dist > 0 &&dist <= triggerDistance)
             {
                 pj.triggered = true;
                 SpawnPracticeVehicle(pj, vehicleSpeed);

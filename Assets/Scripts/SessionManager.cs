@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using UnityEngine.SceneManagement;
 using System.Collections;
@@ -55,6 +56,21 @@ public class SessionManager : MonoBehaviour
 
     public static SessionManager Instance => instance;
 
+    private InputAction spaceAction;
+
+    void OnEnable()
+    {
+        spaceAction = new InputAction("Space", InputActionType.Button);
+        spaceAction.AddBinding("<Keyboard>/space");
+        spaceAction.Enable();
+    }
+
+    void OnDisable()
+    {
+        spaceAction?.Disable();
+        spaceAction?.Dispose();
+    }
+
     void Awake()
     {
         // Singleton — persist across scenes
@@ -86,13 +102,13 @@ public class SessionManager : MonoBehaviour
     void Update()
     {
         // Allow Space to quit early when experiment is complete
-        if (experimentComplete && Input.GetKeyDown(KeyCode.Space))
+        if (experimentComplete && spaceAction.WasPressedThisFrame())
         {
             QuitApplication();
             return;
         }
 
-        if (waitingForNextBlock && Input.GetKeyDown(KeyCode.Space))
+        if (waitingForNextBlock && spaceAction.WasPressedThisFrame())
         {
             waitingForNextBlock = false;
             HidePauseScreen();
@@ -162,7 +178,22 @@ public class SessionManager : MonoBehaviour
         canvasObj.transform.SetParent(transform);
 
         pauseCanvas = canvasObj.AddComponent<Canvas>();
-        pauseCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        // pauseCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        GameObject centerEye = GameObject.Find("CenterEyeAnchor");
+        if (centerEye != null)
+        {
+            canvasObj.transform.SetParent(centerEye.transform, false);
+            canvasObj.transform.localPosition = new Vector3(0, 0, 2f);
+            canvasObj.transform.localScale = new Vector3(0.002f, 0.002f, 0.002f);
+            pauseCanvas.renderMode = RenderMode.WorldSpace;
+            RectTransform canvasRect = canvasObj.GetComponent<RectTransform>();
+            canvasRect.sizeDelta = new Vector2(1600, 900);
+        }
+        else
+        {
+            pauseCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        }
+
         pauseCanvas.sortingOrder = 1000;
 
         canvasObj.AddComponent<CanvasScaler>();

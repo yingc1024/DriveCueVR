@@ -1,7 +1,7 @@
 using UnityEngine;
 using System.Collections.Generic;
 
-public class ExperimentManager_Vehicle : MonoBehaviour
+public class Manager : MonoBehaviour
 {
     [Header("References")]
     public Transform vehicle;
@@ -29,10 +29,15 @@ public class ExperimentManager_Vehicle : MonoBehaviour
     public float truckOffsetX = 5f;
     public float truckOffsetZ = 8f;
 
+    [Header("Completion")]
+    [Tooltip("How far past a junction centre the vehicle must travel before the trial is marked done.")]
+    public float junctionClearance = 15f;
+
     [Header("Trial Distribution (per block)")]
     public int lowRiskCount = 4;
     public int highRiskCount = 4;
-    public int fillerCount = 4;
+    public int fillerCount = 2;
+    public int fillerOccludedCount = 2;   // occluded catch trials (no NPC)
 
     [Header("Random Seed")]
     public int seed = 42;
@@ -48,7 +53,8 @@ public class ExperimentManager_Vehicle : MonoBehaviour
     {
         LowRisk,
         HighRisk,
-        Filler
+        Filler,
+        FillerOccluded   // trucks present but NO NPC — prevents "occlusion = danger" pattern
     }
 
     private class TrialData
@@ -86,7 +92,17 @@ public class ExperimentManager_Vehicle : MonoBehaviour
         // ── Set up beep audio ──
         SetupBeepAudio();
 
-        Random.InitState(seed);
+        // Per-participant/block seed for unique but reproducible randomization
+        if (SessionManager.Instance != null)
+        {
+            int pid = SessionManager.Instance.GetParticipantID();
+            int block = SessionManager.Instance.GetBlockNumber();
+            Random.InitState(pid * 10 + block);
+        }
+        else
+        {
+            Random.InitState(seed);
+        }
         vehicleController = vehicle != null ? vehicle.GetComponent<VehicleController>() : null;
 
         List<GameObject> junctions = new List<GameObject>();
@@ -100,11 +116,11 @@ public class ExperimentManager_Vehicle : MonoBehaviour
 
         if (junctions.Count == 0)
         {
-            Debug.LogError("ExperimentManager_Vehicle: no junctions found.");
+            Debug.LogError("Manager: no junctions found.");
             return;
         }
 
-        Debug.Log("ExperimentManager_Vehicle: found " + junctions.Count + " junctions." +
+        Debug.Log("Manager: found " + junctions.Count + " junctions." +
                   " | warningMode=" + warningMode +
                   " | warningDist=" + warningTriggerDistance + " | npcDist=" + triggerDistance);
 
@@ -113,20 +129,15 @@ public class ExperimentManager_Vehicle : MonoBehaviour
         for (int i = 0; i < lowRiskCount; i++) conditions.Add(TrialType.LowRisk);
         for (int i = 0; i < highRiskCount; i++) conditions.Add(TrialType.HighRisk);
         for (int i = 0; i < fillerCount; i++) conditions.Add(TrialType.Filler);
+        for (int i = 0; i < fillerOccludedCount; i++) conditions.Add(TrialType.FillerOccluded);
 
         while (conditions.Count < junctions.Count)
             conditions.Add(TrialType.Filler);
         while (conditions.Count > junctions.Count)
             conditions.RemoveAt(conditions.Count - 1);
 
-        // Shuffle
-        for (int i = conditions.Count - 1; i > 0; i--)
-        {
-            int j = Random.Range(0, i + 1);
-            var temp = conditions[i];
-            conditions[i] = conditions[j];
-            conditions[j] = temp;
-        }
+        // Constrained shuffle: no more than 2 consecutive trials of the same type
+        conditions = ConstrainedShuffle(conditions);
 
         // Assign to junctions
         int lastSide = Random.value > 0.5f ? 1 : -1;
@@ -157,10 +168,10 @@ public class ExperimentManager_Vehicle : MonoBehaviour
                       trial.type + (trial.spawnSide != 0 ? " [" + (trial.spawnSide > 0 ? "R" : "L") + "]" : ""));
         }
 
-        // Pre-place occluding trucks for HighRisk trials
+        // Pre-place occluding trucks for HighRisk and FillerOccluded trials
         for (int i = 0; i < trials.Count; i++)
         {
-            if (trials[i].type == TrialType.HighRisk)
+            if (trials[i].type == TrialType.HighRisk || trials[i].type == TrialType.FillerOccluded)
                 PlaceOccludingTrucks(i);
         }
 
@@ -183,15 +194,15 @@ public class ExperimentManager_Vehicle : MonoBehaviour
 
             anyRemaining = true;
 
-            if (trial.type == TrialType.Filler)
+            if (trial.type == TrialType.Filler || trial.type == TrialType.FillerOccluded)
             {
-                if (trial.junctionZ - vehicleZ < 0)
+                if (vehicleZ >= trial.junctionZ + junctionClearance)
                     trial.triggered = true;
                 continue;
             }
 
             float distToJunction = trial.junctionZ - vehicleZ;
-            if (distToJunction <= 0)
+            if (distToJunction < -junctionClearance)
             {
                 trial.triggered = true;
                 continue;
@@ -376,8 +387,54 @@ public class ExperimentManager_Vehicle : MonoBehaviour
         if (beepClip == null)
         {
             beepClip = GenerateBeepClip();
-            Debug.Log("ExperimentManager: generated 1000Hz beep clip at runtime");
+            Debug.Log("Manager: generated 1000Hz beep clip at runtime");
         }
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  Constrained randomization
+    // ═══════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// Shuffle trial types with constraint: no more than 2 consecutive same type.
+    /// Uses Fisher-Yates + rejection: reshuffles if constraint is violated.
+    /// With 12 items and 4 types this converges within a few attempts.
+    /// </summary>
+    List<TrialType> ConstrainedShuffle(List<TrialType> source)
+    {
+        List<TrialType> result = new List<TrialType>(source);
+        int maxAttempts = 100;
+
+        for (int attempt = 0; attempt < maxAttempts; attempt++)
+        {
+            // Fisher-Yates shuffle
+            for (int i = result.Count - 1; i > 0; i--)
+            {
+                int j = Random.Range(0, i + 1);
+                var temp = result[i];
+                result[i] = result[j];
+                result[j] = temp;
+            }
+
+            if (CheckNoTripleConsecutive(result))
+            {
+                Debug.Log("ConstrainedShuffle: valid sequence found on attempt " + (attempt + 1));
+                return result;
+            }
+        }
+
+        Debug.LogWarning("ConstrainedShuffle: max attempts reached, using last shuffle.");
+        return result;
+    }
+
+    bool CheckNoTripleConsecutive(List<TrialType> list)
+    {
+        for (int i = 2; i < list.Count; i++)
+        {
+            if (list[i] == list[i - 1] && list[i] == list[i - 2])
+                return false;
+        }
+        return true;
     }
 
     /// <summary>

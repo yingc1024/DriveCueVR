@@ -175,7 +175,7 @@ public class VehicleController : MonoBehaviour
         if (steeringWheelModel != null)
         {
             float visualAngle = (currentSteerAngle / maxSteerAngle) * wheelModelMaxAngle;
-            steeringWheelModel.localRotation = Quaternion.Euler(0, 0, -visualAngle);
+            steeringWheelModel.localRotation = Quaternion.Euler(0, 0, visualAngle);
         }
     }
 
