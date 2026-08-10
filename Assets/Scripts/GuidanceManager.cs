@@ -1,5 +1,7 @@
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.InputSystem;
+using UnityEngine.UI;
 using System.Collections;
 using System.Collections.Generic;
 
@@ -12,7 +14,6 @@ public class GuidanceManager : MonoBehaviour
 
     [Header("Scene Transition")]
     public string experimentSceneName = "ExperimentScene";
-    public float transitionDelay = 3f;         // seconds after last event before transitioning
 
     [Header("Completion")]
     [Tooltip("How far past a junction the vehicle must travel before it counts as cleared.")]
@@ -42,14 +43,41 @@ public class GuidanceManager : MonoBehaviour
     private List<PracticeJunction> practiceJunctions = new List<PracticeJunction>();
     private VehicleController vehicleController;
     private bool allPracticeDone = false;
-    private bool transitioning = false;
+
+    // ─── Experimenter-controlled transition ───
+    private bool waitingForExperimenter = false;
+    private InputAction spaceAction;
+    private InputAction repeatAction;
+    private Canvas pauseCanvas;
+    private Text pauseText;
 
     private class PracticeJunction
     {
         public string name;
         public float junctionZ;
         public int spawnSide;
-        public bool triggered;
+        // public bool triggered;
+        public bool npcSpawned;
+        public bool cleared;
+    }
+
+    void OnEnable()
+    {
+        spaceAction = new InputAction("Space", InputActionType.Button);
+        spaceAction.AddBinding("<Keyboard>/space");
+        spaceAction.Enable();
+
+        repeatAction = new InputAction("Repeat", InputActionType.Button);
+        repeatAction.AddBinding("<Keyboard>/r");
+        repeatAction.Enable();
+    }
+
+    void OnDisable()
+    {
+        spaceAction?.Disable();
+        spaceAction?.Dispose();
+        repeatAction?.Disable();
+        repeatAction?.Dispose();
     }
 
     void Start()
@@ -93,7 +121,9 @@ public class GuidanceManager : MonoBehaviour
             pj.name = junctions[i].name;
             pj.junctionZ = junctions[i].transform.position.z;
             pj.spawnSide = side;
-            pj.triggered = false;
+            // pj.triggered = false;
+            pj.npcSpawned = false;
+            pj.cleared = false;
             practiceJunctions.Add(pj);
             side = -side;   // alternate L/R
         }
@@ -115,6 +145,26 @@ public class GuidanceManager : MonoBehaviour
 
     void Update()
     {
+        // ── Experimenter input during pause ──
+        if (waitingForExperimenter)
+        {
+            if (spaceAction.WasPressedThisFrame())
+            {
+                waitingForExperimenter = false;
+                HidePauseScreen();
+                Debug.Log("GuidanceManager: → Block 1");
+                SceneManager.LoadScene(experimentSceneName);
+            }
+            else if (repeatAction.WasPressedThisFrame())
+            {
+                waitingForExperimenter = false;
+                HidePauseScreen();
+                Debug.Log("GuidanceManager: → Repeat practice");
+                SceneManager.LoadScene(SceneManager.GetActiveScene().name);
+            }
+            return;   // don't process driving logic while paused
+        }
+
         if (vehicle == null) return;
 
         float vehicleZ = vehicle.position.z;
@@ -135,7 +185,7 @@ public class GuidanceManager : MonoBehaviour
         bool anyRemaining = false;
         foreach (var pj in practiceJunctions)
         {
-            if (pj.triggered)
+            if (pj.cleared)
                 continue;
 
             anyRemaining = true;
@@ -143,22 +193,29 @@ public class GuidanceManager : MonoBehaviour
             float dist = pj.junctionZ - vehicleZ;
             if (dist < -junctionClearance)
             {
-                pj.triggered = true;
+                pj.cleared = true;
                 continue;
             }
 
-            if (dist > 0 &&dist <= triggerDistance)
+            if (dist < -junctionClearance)
             {
-                pj.triggered = true;
+                pj.cleared = true;
+                continue;
+            }
+
+            if (!pj.npcSpawned && dist <= triggerDistance)
+            {
+                pj.npcSpawned = true;
                 SpawnPracticeVehicle(pj, vehicleSpeed);
             }
         }
 
-        // ── All practice done → transition ──
+        // ── All practice done → pause for experimenter ──
         if (!anyRemaining && !allPracticeDone)
         {
             allPracticeDone = true;
-            StartCoroutine(TransitionToExperiment());
+            if (vehicleController != null) vehicleController.ForceStop();
+            StartCoroutine(ShowPracticeComplete());
         }
     }
 
@@ -202,16 +259,102 @@ public class GuidanceManager : MonoBehaviour
                  " | npcSpeed: " + (npcSpeed * 3.6f).ToString("F1") + " km/h");
     }
 
-    IEnumerator TransitionToExperiment()
+    // ═══════════════════════════════════════════════════════════
+    //  Practice complete → experimenter-controlled transition
+    // ═══════════════════════════════════════════════════════════
+
+    IEnumerator ShowPracticeComplete()
     {
-        // Show completion message
+        // Brief message via TutorialUI first
         if (tutorialUI != null)
-            tutorialUI.ShowMessage("Practice complete.\nThe experiment will begin shortly.", 4f);
+            tutorialUI.ShowMessage("Practice complete.", 3f);
 
-        yield return new WaitForSeconds(transitionDelay + 4f);
+        yield return new WaitForSeconds(3f);
 
-        // Load experiment scene
-        Debug.Log("GuidanceManager: loading experiment scene '" + experimentSceneName + "'");
-        SceneManager.LoadScene(experimentSceneName);
+        // Show pause screen and wait for experimenter
+        ShowPauseScreen(
+            "Practice complete.\n\n" +
+            "Experimenter:\n" +
+            "SPACE — Start Block 1\n" +
+            "R — Repeat practice"
+        );
+        waitingForExperimenter = true;
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  Pause screen UI (same approach as SessionManager)
+    // ═══════════════════════════════════════════════════════════
+
+    void ShowPauseScreen(string message)
+    {
+        if (pauseCanvas == null)
+            CreatePauseUI();
+
+        pauseCanvas.gameObject.SetActive(true);
+        if (pauseText != null)
+            pauseText.text = message;
+    }
+
+    void HidePauseScreen()
+    {
+        if (pauseCanvas != null)
+            pauseCanvas.gameObject.SetActive(false);
+    }
+
+    void CreatePauseUI()
+    {
+        GameObject canvasObj = new GameObject("PauseCanvas_Guidance");
+        canvasObj.transform.SetParent(transform);
+
+        pauseCanvas = canvasObj.AddComponent<Canvas>();
+
+        GameObject centerEye = GameObject.Find("CenterEyeAnchor");
+        if (centerEye != null)
+        {
+            canvasObj.transform.SetParent(centerEye.transform, false);
+            canvasObj.transform.localPosition = new Vector3(0, 0, 2f);
+            canvasObj.transform.localScale = new Vector3(0.002f, 0.002f, 0.002f);
+            pauseCanvas.renderMode = RenderMode.WorldSpace;
+            RectTransform canvasRect = canvasObj.GetComponent<RectTransform>();
+            canvasRect.sizeDelta = new Vector2(1600, 900);
+        }
+        else
+        {
+            pauseCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        }
+
+        pauseCanvas.sortingOrder = 1000;
+        canvasObj.AddComponent<CanvasScaler>();
+
+        // Dark background
+        GameObject bg = new GameObject("Background");
+        bg.transform.SetParent(canvasObj.transform, false);
+        Image bgImage = bg.AddComponent<Image>();
+        bgImage.color = new Color(0, 0, 0, 0.9f);
+        bgImage.raycastTarget = false;
+        RectTransform bgRect = bg.GetComponent<RectTransform>();
+        bgRect.anchorMin = Vector2.zero;
+        bgRect.anchorMax = Vector2.one;
+        bgRect.sizeDelta = Vector2.zero;
+
+        // Message text
+        GameObject textObj = new GameObject("PauseText");
+        textObj.transform.SetParent(canvasObj.transform, false);
+        pauseText = textObj.AddComponent<Text>();
+        pauseText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        if (pauseText.font == null)
+            pauseText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        pauseText.fontSize = 36;
+        pauseText.alignment = TextAnchor.MiddleCenter;
+        pauseText.color = Color.white;
+        pauseText.horizontalOverflow = HorizontalWrapMode.Wrap;
+        pauseText.raycastTarget = false;
+
+        RectTransform textRect = textObj.GetComponent<RectTransform>();
+        textRect.anchorMin = new Vector2(0.1f, 0.1f);
+        textRect.anchorMax = new Vector2(0.9f, 0.9f);
+        textRect.sizeDelta = Vector2.zero;
+
+        pauseCanvas.gameObject.SetActive(false);
     }
 }

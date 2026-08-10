@@ -24,7 +24,7 @@ public class VignetteOverlay : MonoBehaviour
     void Start()
     {
         vehicleController = GetComponent<VehicleController>();
-        if (vehicleController == null || !vehicleController.enableBrakeVignette)
+        if (vehicleController == null || !vehicleController.enableVignette)
         {
             enabled = false;
             return;
@@ -66,8 +66,8 @@ public class VignetteOverlay : MonoBehaviour
             // VR: World Space under CenterEyeAnchor
             canvasObj.transform.SetParent(centerEye.transform, false);
             Camera cam = centerEye.GetComponent<Camera>();
-            float dist = (cam != null) ? cam.nearClipPlane * 1.5f : 0.05f;
-            dist = Mathf.Max(dist, 0.02f);
+            float dist = (cam != null) ? cam.nearClipPlane * 1.5f : 0.5f;
+            dist = Mathf.Max(dist, 0.3f);   // Quest 3 near clip ~0.1m, stay well outside
             canvasObj.transform.localPosition = new Vector3(0, 0, dist);
             canvasObj.transform.localScale = new Vector3(0.001f, 0.001f, 0.001f);
             canvas.renderMode = RenderMode.WorldSpace;

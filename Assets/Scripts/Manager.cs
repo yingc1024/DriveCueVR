@@ -11,9 +11,11 @@ public class Manager : MonoBehaviour
     public GameObject roiMarkerPrefab;
 
     [Header("Warning")]
-    public int warningMode = 0;                  // 0=none, 1=beep, 2=beep+ROI
-    [Tooltip("Non-directional warning beep (mono). If empty, a 1000Hz tone is generated at runtime.")]
-    public AudioClip beepClip;
+    public int warningMode = 0;                  // 0=none, 1=voice, 2=voice+ROI
+    [Tooltip("Voice clip for left-side hazards (e.g. 'Attention left'). Assign in Inspector.")]
+    public AudioClip warningClipLeft;
+    [Tooltip("Voice clip for right-side hazards (e.g. 'Attention right'). Assign in Inspector.")]
+    public AudioClip warningClipRight;
 
     [Header("NPC Vehicle Settings")]
     public float npcSpawnDistance = 40f;
@@ -22,8 +24,8 @@ public class Manager : MonoBehaviour
     public float destroyDistance = 50f;
 
     [Header("Timing")]
-    public float warningTriggerDistance = 45f;    // beep + ROI fire here (~5s at 32km/h)
-    public float triggerDistance = 40f;           // NPC spawns here (~4.5s at 32km/h)
+    public float warningTriggerDistance = 80f;    // voice + ROI fire here (~6s at 48km/h)
+    public float triggerDistance = 60f;           // NPC spawns here (~4.5s at 48km/h)
 
     [Header("Occluding Truck Placement")]
     public float truckOffsetX = 5f;
@@ -34,8 +36,8 @@ public class Manager : MonoBehaviour
     public float junctionClearance = 15f;
 
     [Header("Trial Distribution (per block)")]
-    public int lowRiskCount = 4;
-    public int highRiskCount = 4;
+    public int lowRiskCount = 3;
+    public int highRiskCount = 3;
     public int fillerCount = 2;
     public int fillerOccludedCount = 2;   // occluded catch trials (no NPC)
 
@@ -47,7 +49,7 @@ public class Manager : MonoBehaviour
     private bool initialized = false;
     private bool blockComplete = false;
     private VehicleController vehicleController;
-    private AudioSource beepAudioSource;
+    private AudioSource warningAudioSource;
 
     public enum TrialType
     {
@@ -89,8 +91,8 @@ public class Manager : MonoBehaviour
                 " | warningMode=" + warningMode);
         }
 
-        // ── Set up beep audio ──
-        SetupBeepAudio();
+        // ── Set up warning audio ──
+        SetupWarningAudio();
 
         // Per-participant/block seed for unique but reproducible randomization
         if (SessionManager.Instance != null)
@@ -208,7 +210,7 @@ public class Manager : MonoBehaviour
                 continue;
             }
 
-            // Phase 1: Fire warning (beep + ROI) at warningTriggerDistance
+            // Phase 1: Fire warning (voice + ROI) at warningTriggerDistance
             if (!trial.warningFired && distToJunction <= warningTriggerDistance)
             {
                 trial.warningFired = true;
@@ -245,14 +247,22 @@ public class Manager : MonoBehaviour
         var trial = trials[index];
         int side = trial.spawnSide;
 
-        // ── Non-directional beep (warningMode 1 or 2) ──
+        // ── Directional voice warning (warningMode 1 or 2) ──
+        //    side == -1 → "Attention left"   side == 1 → "Attention right"
         if (warningMode >= 1)
         {
-            if (beepAudioSource != null && beepClip != null)
+            AudioClip clip = (side == -1) ? warningClipLeft : warningClipRight;
+            if (clip != null && warningAudioSource != null)
             {
-                beepAudioSource.PlayOneShot(beepClip);
+                warningAudioSource.PlayOneShot(clip);
             }
-            Debug.Log("Warning fired: " + trial.name + " | beep (non-directional)");
+            else
+            {
+                Debug.LogWarning("FireWarning: missing voice clip for side=" +
+                                 (side == -1 ? "Left" : "Right"));
+            }
+            Debug.Log("Warning fired: " + trial.name +
+                      " | voice (Attention " + (side == -1 ? "left" : "right") + ")");
         }
 
         // ── Visual ROI marker (Phase 1: fixed position indicating direction) ──
@@ -366,28 +376,28 @@ public class Manager : MonoBehaviour
     }
 
     // ═══════════════════════════════════════════════════════════
-    //  Beep audio setup
+    //  Warning audio setup
     // ═══════════════════════════════════════════════════════════
 
     /// <summary>
-    /// Creates a non-spatialized AudioSource on the vehicle for playing beeps.
-    /// If no beepClip is assigned in Inspector, generates a 1000Hz tone at runtime.
+    /// Creates a 2D (non-spatialized) AudioSource on the vehicle for voice playback.
+    /// Direction is conveyed by clip content ("Attention left" / "Attention right"),
+    /// not by spatial positioning.
+    /// Assign warningClipLeft and warningClipRight in Inspector.
     /// </summary>
-    void SetupBeepAudio()
+    void SetupWarningAudio()
     {
         if (vehicle == null) return;
 
-        // Create AudioSource on the vehicle — NOT spatialized (non-directional)
-        beepAudioSource = vehicle.gameObject.AddComponent<AudioSource>();
-        beepAudioSource.spatialBlend = 0f;   // 0 = fully 2D (non-directional)
-        beepAudioSource.playOnAwake = false;
-        beepAudioSource.volume = 0.8f;
+        warningAudioSource = vehicle.gameObject.AddComponent<AudioSource>();
+        warningAudioSource.spatialBlend = 0f;   // 0 = fully 2D (direction is semantic)
+        warningAudioSource.playOnAwake = false;
+        warningAudioSource.volume = 0.8f;
 
-        // If no clip assigned, generate one procedurally
-        if (beepClip == null)
+        if (warningClipLeft == null || warningClipRight == null)
         {
-            beepClip = GenerateBeepClip();
-            Debug.Log("Manager: generated 1000Hz beep clip at runtime");
+            Debug.LogWarning("Manager: warningClipLeft or warningClipRight not assigned! " +
+                             "Assign 'Attention left' and 'Attention right' audio clips in Inspector.");
         }
     }
 
@@ -437,51 +447,4 @@ public class Manager : MonoBehaviour
         return true;
     }
 
-    /// <summary>
-    /// Generates a 1000Hz beep pattern: 3 beeps × 150ms with 100ms gaps.
-    /// Matches standard ADAS warning tone characteristics.
-    /// </summary>
-    AudioClip GenerateBeepClip()
-    {
-        int sampleRate = 44100;
-        float freq = 1000f;              // Hz
-        float beepDuration = 0.15f;      // seconds per beep
-        float gapDuration = 0.10f;       // seconds between beeps
-        int numBeeps = 3;
-        float amplitude = 0.7f;
-        int fadeSamples = (int)(sampleRate * 0.005f);  // 5ms fade to prevent clicks
-
-        int beepSamples = (int)(sampleRate * beepDuration);
-        int gapSamples = (int)(sampleRate * gapDuration);
-        int totalSamples = numBeeps * beepSamples + (numBeeps - 1) * gapSamples;
-
-        float[] data = new float[totalSamples];
-        int offset = 0;
-
-        for (int b = 0; b < numBeeps; b++)
-        {
-            for (int i = 0; i < beepSamples; i++)
-            {
-                float t = (float)i / sampleRate;
-                float val = amplitude * Mathf.Sin(2f * Mathf.PI * freq * t);
-
-                // Fade in/out to prevent clicks
-                if (i < fadeSamples)
-                    val *= (float)i / fadeSamples;
-                else if (i > beepSamples - fadeSamples)
-                    val *= (float)(beepSamples - i) / fadeSamples;
-
-                data[offset + i] = val;
-            }
-            offset += beepSamples;
-
-            // Gap (silence) — already 0 by default
-            if (b < numBeeps - 1)
-                offset += gapSamples;
-        }
-
-        AudioClip clip = AudioClip.Create("WarningBeep", totalSamples, 1, sampleRate, false);
-        clip.SetData(data, 0);
-        return clip;
-    }
 }

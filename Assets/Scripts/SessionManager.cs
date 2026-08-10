@@ -12,9 +12,9 @@ using System.Collections;
 /// Experimenter enters participantID once — everything else is automatic.
 ///
 /// Latin square (3 conditions × 3 orderings):
-///   Order A (P1, P4, P7...): No warning → Beep → Beep+ROI
-///   Order B (P2, P5, P8...): Beep → Beep+ROI → No warning
-///   Order C (P3, P6, P9...): Beep+ROI → No warning → Beep
+///   Order A (P1, P4, P7...): No warning → Voice → Voice+ROI
+///   Order B (P2, P5, P8...): Voice → Voice+ROI → No warning
+///   Order C (P3, P6, P9...): Voice+ROI → No warning → Voice
 ///
 /// Flow:
 ///   Guidance scene → Block 1 → Pause (NASA-TLX) → Block 2 → Pause → Block 3 → End
@@ -91,7 +91,7 @@ public class SessionManager : MonoBehaviour
             latinSquare[orderIndex, 2]
         };
 
-        string[] modeNames = { "No Warning", "Beep", "Beep+ROI" };
+        string[] modeNames = { "No Warning", "Voice", "Voice+ROI" };
         Debug.Log("SessionManager: P" + participantID +
             " | Order " + (char)('A' + orderIndex) +
             " | Block1=" + modeNames[blockOrder[0]] +
@@ -133,7 +133,7 @@ public class SessionManager : MonoBehaviour
             return;
         }
 
-        string[] modeNames = { "No Warning", "Beep", "Beep+ROI" };
+        string[] modeNames = { "No Warning", "Voice", "Voice+ROI" };
         ShowPauseScreen(
             "Block " + currentBlock + " of 3 complete.\n\n" +
             "Please complete the NASA-TLX questionnaire now.\n\n" +

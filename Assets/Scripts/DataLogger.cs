@@ -36,6 +36,7 @@ public class DataLogger : MonoBehaviour
     private VehicleController vehicleController;
     private float sampleTimer;
     private bool logging = false;
+    private bool dataSaved = false;
 
     // ─── Per-trial event data ───
     private class TrialRecord
@@ -50,9 +51,13 @@ public class DataLogger : MonoBehaviour
         public float speedAtSpawn;             // car speed (m/s) when NPC appeared
         public float speedAtBrake;             // car speed (m/s) when driver first braked
         public float minTTC;                   // minimum time-to-collision recorded
+        public float junctionZ;                // Z position of the junction centre
+        public float distZAtBrake;             // distance from junction when first braked (m)
+        public float minDistToJunction;        // distance to junction at first stop (m)
         public bool collided;
         public float collisionSpeed;           // speed at collision (m/s)
         public bool brakeRecorded;             // has first brake already been logged
+        public bool firstStopRecorded;         // has first stop distance been logged
         public Transform npcTransform;         // live reference for TTC calculation
     }
 
@@ -95,25 +100,38 @@ public class DataLogger : MonoBehaviour
                     rec.firstBrakeTime = Time.time;
                     rec.brakeRT = rec.firstBrakeTime - rec.hazardSpawnTime;
                     rec.speedAtBrake = vehicleController.currentSpeed;
+                    rec.distZAtBrake = rec.junctionZ - vehicle.position.z;
                     rec.brakeRecorded = true;
 
                     Debug.Log("DataLogger: Brake for " + rec.trialName +
                              " | BRT: " + rec.brakeRT.ToString("F3") + "s" +
+                             " | distZ: " + rec.distZAtBrake.ToString("F1") + "m" +
                              " | Speed: " + (rec.speedAtBrake * 3.6f).ToString("F1") + " km/h");
                 }
             }
         }
 
-        // ── Update TTC for active trials ──
-        // Cross-traffic: NPC crosses on X axis, player drives on Z axis.
-        // TTC = time until player reaches the NPC's Z position (the intersection).
+        // ── Update TTC and min distance for active trials ──
         foreach (var kvp in activeTrials)
         {
             TrialRecord rec = kvp.Value;
+
+            // Record distance to junction at first stop (speed < 0.1 m/s)
+            if (!rec.firstStopRecorded && vehicleController.currentSpeed < 0.1f)
+            {
+                float distZStop = rec.junctionZ - vehicle.position.z;
+                if (distZStop > 0)
+                {
+                    rec.minDistToJunction = distZStop;
+                    rec.firstStopRecorded = true;
+                }
+            }
+
+            // TTC: time until player reaches the junction Z
             if (rec.npcTransform != null && vehicleController.currentSpeed > 0.1f)
             {
-                float distZ = rec.npcTransform.position.z - vehicle.position.z;
-                if (distZ > 0)  // intersection is still ahead
+                float distZ = rec.junctionZ - vehicle.position.z;
+                if (distZ > 0)
                 {
                     float ttc = distZ / vehicleController.currentSpeed;
                     if (ttc < rec.minTTC)
@@ -148,9 +166,13 @@ public class DataLogger : MonoBehaviour
         rec.brakeRT = -1f;
         rec.speedAtBrake = -1f;
         rec.minTTC = float.MaxValue;
+        rec.junctionZ = npcTransform.position.z;       // NPC spawns at junction Z
+        rec.distZAtBrake = -1f;
+        rec.minDistToJunction = float.MaxValue;
         rec.collided = false;
         rec.collisionSpeed = 0f;
         rec.brakeRecorded = false;
+        rec.firstStopRecorded = false;
         rec.npcTransform = npcTransform;
 
         string npcKey = "HazardVehicle_" + trialName;
@@ -181,6 +203,7 @@ public class DataLogger : MonoBehaviour
         {
             TrialRecord rec = activeTrials[npcName];
             if (rec.minTTC == float.MaxValue) rec.minTTC = -1f;
+            if (rec.minDistToJunction == float.MaxValue) rec.minDistToJunction = -1f;
             completedTrials.Add(rec);
             activeTrials.Remove(npcName);
 
@@ -194,10 +217,14 @@ public class DataLogger : MonoBehaviour
     // ─── Save all data to CSV files ───
     public void SaveAllData()
     {
-        string timestamp = System.DateTime.Now.ToString("yyyyMMdd_HHmmss");
-        string folder = !string.IsNullOrEmpty(customOutputPath) ? customOutputPath : Application.persistentDataPath;
+        if (dataSaved) return;
+        dataSaved = true;
 
-        // Ensure the folder exists
+        string timestamp = System.DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        string baseFolder = !string.IsNullOrEmpty(customOutputPath) ? customOutputPath : Application.persistentDataPath;
+        string folder = Path.Combine(baseFolder, "P" + participantID);
+
+        // Ensure the per-participant folder exists
         if (!Directory.Exists(folder))
             Directory.CreateDirectory(folder);
 
@@ -208,6 +235,7 @@ public class DataLogger : MonoBehaviour
         StringBuilder sb = new StringBuilder();
         sb.AppendLine("participant,block,trial_name,risk_level,warning_mode,hazard_side," +
                       "brake_rt_s,speed_at_spawn_ms,speed_at_brake_ms,min_ttc_s," +
+                      "dist_at_brake_m,min_dist_to_junction_m," +
                       "collided,collision_speed_ms");
 
         // Flush any still-active trials
@@ -215,6 +243,7 @@ public class DataLogger : MonoBehaviour
         {
             TrialRecord r = kvp.Value;
             if (r.minTTC == float.MaxValue) r.minTTC = -1f;
+            if (r.minDistToJunction == float.MaxValue) r.minDistToJunction = -1f;
             completedTrials.Add(r);
         }
         activeTrials.Clear();
@@ -232,6 +261,8 @@ public class DataLogger : MonoBehaviour
                 r.speedAtSpawn.ToString("F3") + "," +
                 (r.speedAtBrake >= 0 ? r.speedAtBrake.ToString("F3") : "NA") + "," +
                 (r.minTTC >= 0 ? r.minTTC.ToString("F3") : "NA") + "," +
+                (r.distZAtBrake >= 0 ? r.distZAtBrake.ToString("F1") : "NA") + "," +
+                (r.minDistToJunction >= 0 ? r.minDistToJunction.ToString("F1") : "NA") + "," +
                 (r.collided ? "1" : "0") + "," +
                 (r.collided ? r.collisionSpeed.ToString("F3") : "NA")
             );

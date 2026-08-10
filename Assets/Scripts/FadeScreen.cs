@@ -157,7 +157,7 @@ public class FadeScreen : MonoBehaviour
         // ── Canvas ──
         GameObject canvasObj = new GameObject("FadeCanvas_Auto");
         canvasObj.transform.SetParent(parent, false);
-        canvasObj.transform.localPosition = new Vector3(0, 0, 0.05f);
+        canvasObj.transform.localPosition = new Vector3(0, 0, 0.5f);    // 50cm — outside Quest 3 near clip
         canvasObj.transform.localScale = new Vector3(0.001f, 0.001f, 0.001f);
 
         Canvas canvas = canvasObj.AddComponent<Canvas>();
