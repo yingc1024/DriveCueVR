@@ -3847,6 +3847,7 @@ MonoBehaviour:
   steerReturnSpeed: 90
   invertWheelSteering: 1
   lateralSensitivity: 2
+  maxLateralOffset: 4.5
   steeringWheelModel: {fileID: 1159268681}
   wheelModelMaxAngle: 450
   enableVignette: 1
@@ -12165,7 +12166,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 5364bde3d6ae64d5487a97a60fea04d4, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SessionManager
-  participantID: 8
+  participantID: 7
   experimentSceneName: Driving001
   pauseCanvas: {fileID: 0}
   pauseText: {fileID: 0}

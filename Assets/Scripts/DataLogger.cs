@@ -58,6 +58,10 @@ public class DataLogger : MonoBehaviour
         public float collisionSpeed;           // speed at collision (m/s)
         public bool brakeRecorded;             // has first brake already been logged
         public bool firstStopRecorded;         // has first stop distance been logged
+        public float throttleReleaseTime;      // Time.time when driver first released throttle (-1 if never)
+        public float throttleRT;               // throttleReleaseTime - hazardSpawnTime
+        public bool throttleReleaseRecorded;   // has throttle release been logged
+        public bool wasThrottling;             // was throttle pressed at spawn time
         public Transform npcTransform;         // live reference for TTC calculation
     }
 
@@ -71,7 +75,7 @@ public class DataLogger : MonoBehaviour
     {
         vehicleController = vehicle != null ? vehicle.GetComponent<VehicleController>() : null;
 
-        continuousData.Add("time,posZ,speed_ms,speed_kmh,lateral_x,is_braking");
+        continuousData.Add("time,posZ,speed_ms,speed_kmh,lateral_x,is_braking,is_throttle");
         logging = true;
         Debug.Log("DataLogger: started | P" + participantID +
                   " Block=" + blockNumber + " Warning=" + warningMode);
@@ -107,6 +111,24 @@ public class DataLogger : MonoBehaviour
                              " | BRT: " + rec.brakeRT.ToString("F3") + "s" +
                              " | distZ: " + rec.distZAtBrake.ToString("F1") + "m" +
                              " | Speed: " + (rec.speedAtBrake * 3.6f).ToString("F1") + " km/h");
+                }
+            }
+        }
+
+        // ── Check for first throttle release in active trials ──
+        if (!vehicleController.IsThrottling())
+        {
+            foreach (var kvp in activeTrials)
+            {
+                TrialRecord rec = kvp.Value;
+                if (!rec.throttleReleaseRecorded && rec.wasThrottling)
+                {
+                    rec.throttleReleaseTime = Time.time;
+                    rec.throttleRT = rec.throttleReleaseTime - rec.hazardSpawnTime;
+                    rec.throttleReleaseRecorded = true;
+
+                    Debug.Log("DataLogger: ThrottleRelease for " + rec.trialName +
+                             " | TRT: " + rec.throttleRT.ToString("F3") + "s");
                 }
             }
         }
@@ -148,7 +170,8 @@ public class DataLogger : MonoBehaviour
                       vehicleController.currentSpeed.ToString("F3") + "," +
                       vehicleController.GetSpeedKmh().ToString("F1") + "," +
                       vehicleController.lateralPosition.ToString("F3") + "," +
-                      (vehicleController.IsBraking() ? "1" : "0");
+                      (vehicleController.IsBraking() ? "1" : "0") + "," +
+                      (vehicleController.IsThrottling() ? "1" : "0");
         continuousData.Add(line);
     }
 
@@ -173,6 +196,10 @@ public class DataLogger : MonoBehaviour
         rec.collisionSpeed = 0f;
         rec.brakeRecorded = false;
         rec.firstStopRecorded = false;
+        rec.throttleReleaseTime = -1f;
+        rec.throttleRT = -1f;
+        rec.throttleReleaseRecorded = false;
+        rec.wasThrottling = vehicleController != null && vehicleController.IsThrottling();
         rec.npcTransform = npcTransform;
 
         string npcKey = "HazardVehicle_" + trialName;
@@ -234,7 +261,7 @@ public class DataLogger : MonoBehaviour
         string trialPath = Path.Combine(folder, prefix + "_trials_" + timestamp + ".csv");
         StringBuilder sb = new StringBuilder();
         sb.AppendLine("participant,block,trial_name,risk_level,warning_mode,hazard_side," +
-                      "brake_rt_s,speed_at_spawn_ms,speed_at_brake_ms,min_ttc_s," +
+                      "brake_rt_s,throttle_rt_s,speed_at_spawn_ms,speed_at_brake_ms,min_ttc_s," +
                       "dist_at_brake_m,min_dist_to_junction_m," +
                       "collided,collision_speed_ms");
 
@@ -258,6 +285,7 @@ public class DataLogger : MonoBehaviour
                 r.warningMode + "," +
                 r.hazardSide + "," +
                 (r.brakeRT >= 0 ? r.brakeRT.ToString("F3") : "NA") + "," +
+                (r.throttleRT >= 0 ? r.throttleRT.ToString("F3") : "NA") + "," +
                 r.speedAtSpawn.ToString("F3") + "," +
                 (r.speedAtBrake >= 0 ? r.speedAtBrake.ToString("F3") : "NA") + "," +
                 (r.minTTC >= 0 ? r.minTTC.ToString("F3") : "NA") + "," +
